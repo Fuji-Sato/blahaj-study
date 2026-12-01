@@ -303,27 +303,129 @@ const GREETINGS = [
   'kumusta, {n}~ ♡ what are we tackling today?',
 ];
 
-function smallTalk(ctx, low, raw) {
-  const words = raw.trim().split(/\s+/).length;
-  if (/^(hi+|hello+|hey+|heya|hiya|yo|sup|wassup|kumusta|musta|good (morning|afternoon|evening|day)|morning|evening|halo|hai)\b/.test(low) && words <= 5)
-    return { text: `${say(GREETINGS, 'greet')}\nI can:\n${contextOffers(ctx)}\n\nor just ask me anything ♡`, mood: 'cheer', suggestions: ['Quiz me', 'Explain a concept', 'Next class'] };
-  if (/^how (are|r) (you|u)|^how('| i)?s it going|^hru\b|^kamusta ka/.test(low))
-    return { text: say(['swimming happily~ ( ˙꒳˙ ) just finished reorganizing my formula collection. how about you?', 'great! my glasses are clean and my fins are ready ✧ how’s studying going?', 'fin-tastic, thanks for asking ♡ what’s on your mind?'], 'hru'), mood: 'cheer' };
-  if (/^(who|what) are you|^what can you do|^(help|commands)\b/.test(low))
-    return {
-      text: `I’m Blåhaj, your nerd shark study buddy ✧\n- **quiz me**: cards or formulas\n- **explain …**: I search your notes, cards & formulas\n- **hint**: a saved problem, one step at a time\n- **calculate**: try \`2*pi*60\` or \`sqrt(3)*230\`\n- **next class** · **my progress**`,
-      suggestions: ['Quiz me', 'Step-by-step hint', 'Explain a concept'],
-    };
-  if (/^(thanks|thank you|ty|tysm|thx|salamat)\b/.test(low)) return { text: say(['anytime~ ♡', 'hehe you’re welcome~ rawr', 'happy to help, {n}! ( ˙꒳˙ )', 'that’s what nerd sharks are for ✧'], 'thanks'), mood: 'cheer' };
-  if (/^(bye|goodbye|see (you|ya)|good ?night|gn|later|ttyl)\b/.test(low)) return { text: say(['bye bye {n}~ rest those brain cells ♡', 'see you soon! I’ll guard your flashcards ( ˙꒳˙ )', 'good night~ sleep is when memories stick ✧'], 'bye'), mood: 'comfort' };
-  if (/^(ok|okay|k|cool|nice|great|yay|lol|haha+|hehe+|wow|ooh)\b/.test(low) && words <= 3)
+// Leading fillers ("not yet,", "ok so", "hmm") shouldn't hide what the student is really asking.
+const FILLER = /^(?:not yet|not now|no|nope|nah|ok(?:ay)?|okie|so|um+|uh+|hmm+|well|oh|ah|lol|haha+|hehe+|wait|actually|btw|anyway|ay|uy|sige)\b[\s,.!?~…-]*/;
+function stripFillers(low) {
+  let t = low.trim();
+  for (let i = 0; i < 3; i++) {
+    const next = t.replace(FILLER, '').trim();
+    if (!next) return '';
+    if (next === t) break;
+    t = next;
+  }
+  return t;
+}
+
+const IDENTITY = [
+  'I’m **Blåhaj**, a plush IKEA shark who got really into studying ✧ think of me as your nerd shark study buddy: glasses on, pencil behind my fin, slightly too excited about formulas ( •̀ᴗ•́ )و',
+  'hi hi, I’m **Blåhaj**~ your study-buddy shark ♡ I live in this app, keep your notes company, quiz you, and cheer you on rawr~',
+  'I’m **Blåhaj**, nerd shark extraordinaire ( ˙꒳˙ ) part plush toy, part study partner, full-time fan of your progress ✧',
+];
+
+function capabilities() {
+  return `here’s what I can do~\n- **quiz me**: on your cards or formulas\n- **explain …**: anything you’ve saved (or tap *Explain a concept*)\n- **hint**: walk through a saved problem one step at a time\n- **what’s saved?**: a tour of your courses and material\n- **calculate**: try \`2*pi*60\` or \`sqrt(3)*230\`\n- **next class** · **my progress**`;
+}
+
+/** "What's saved?" / "my courses" / "what formulas do I have" */
+function savedReply(ctx, low) {
+  const course = courseName(ctx, ctx.activeTopicId);
+  const mine = (l) => l.filter((x) => x.topic_id === ctx.activeTopicId);
+  const pl = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`;
+  const listOf = (items, label, max = 6) => (items.length ? items.slice(0, max).map(label).join(', ') + (items.length > max ? `, +${items.length - max} more` : '') : '');
+
+  if (/\bcourses?\b|\bsubjects?\b/.test(low) && !/\b(cards?|formulas?|notes?|problems?)\b/.test(low)) {
+    if (!ctx.topics.length) return { text: 'no courses yet~ tap **+** next to Courses to add one ♡' };
+    const lines = ctx.topics.map((t) => {
+      const n = (l) => l.filter((x) => x.topic_id === t.id).length;
+      return `- **${t.name}**${t.id === ctx.activeTopicId ? ' (open now)' : ''}: ${pl(n(ctx.flashcards), 'card')} · ${pl(n(ctx.formulas), 'formula')} · ${pl(n(ctx.problems), 'problem')} · ${pl(n(ctx.notes), 'note')}`;
+    });
+    return { text: `your courses, ${name()}~ ✧\n${lines.join('\n')}`, mood: 'proud' };
+  }
+  if (/\bformulas?\b|\bequations?\b/.test(low)) {
+    const f = mine(ctx.formulas);
+    return f.length
+      ? { text: `formulas in **${course}** (${f.length})~\n${f.slice(0, 8).map((x) => `- **${x.title}**: $${x.latex}$`).join('\n')}${f.length > 8 ? `\n…and ${f.length - 8} more in the Formulas tab` : ''}`, mood: 'proud', suggestions: ['Quiz me on formulas'] }
+      : { text: `no formulas saved in **${course}** yet~ add some in the Formulas tab ♡`, mood: 'comfort' };
+  }
+  if (/\b(cards?|flashcards?|terms?|concepts?)\b/.test(low)) {
+    const c = mine(ctx.flashcards);
+    const learning = c.filter((x) => !x.mastered);
+    return c.length
+      ? { text: `**${course}** has ${c.length} cards (${c.length - learning.length} mastered)~\n${learning.length ? `still learning: ${listOf(learning, (x) => `**${x.front}**`)}` : 'every single one mastered!! ٩(ˊᗜˋ)و'}`, mood: 'proud', suggestions: learning.length ? ['Quiz me', `Explain ${learning[0].front}`] : ['Quiz me'] }
+      : { text: `no cards in **${course}** yet~ add a few, or import a PDF and I’ll draft them for you ♡`, mood: 'comfort' };
+  }
+  if (/\bproblems?\b|\bexercises?\b/.test(low)) {
+    const p = mine(ctx.problems);
+    return p.length
+      ? { text: `practice problems in **${course}**~\n${p.slice(0, 8).map((x) => `- **${x.title}**${x.status === 'solved' ? ' ✓' : x.status === 'practice' ? ' (needs practice)' : ''}`).join('\n')}`, suggestions: ['Step-by-step hint'] }
+      : { text: `no practice problems in **${course}** yet~ add one in Problem Solving and I’ll coach you through it ♡`, mood: 'comfort' };
+  }
+  if (/\bnotes?\b/.test(low)) {
+    const n = mine(ctx.notes);
+    return n.length
+      ? { text: `notes in **${course}**~\n${n.slice(0, 8).map((x) => `- **${x.title || 'Untitled'}**`).join('\n')}\n\nask me about any of them ♡` }
+      : { text: `no notes in **${course}** yet~ start one in the Concepts tab ♡`, mood: 'comfort' };
+  }
+  // overall tour
+  const c = mine(ctx.flashcards);
+  const f = mine(ctx.formulas);
+  const p = mine(ctx.problems);
+  const n = mine(ctx.notes);
+  const bits = [
+    c.length && `- **${pl(c.length, 'card')}**: ${listOf(c, (x) => x.front, 4)}`,
+    f.length && `- **${pl(f.length, 'formula')}**: ${listOf(f, (x) => x.title, 4)}`,
+    p.length && `- **${pl(p.length, 'problem')}**: ${listOf(p, (x) => x.title, 3)}`,
+    n.length && `- **${pl(n.length, 'note')}**: ${listOf(n, (x) => x.title || 'Untitled', 3)}`,
+  ].filter(Boolean);
+  const others = ctx.topics.filter((t) => t.id !== ctx.activeTopicId).map((t) => t.name);
+  return {
+    text: `here’s what’s saved in **${course || 'this course'}**~ ✧\n${bits.length ? bits.join('\n') : '- nothing yet! add cards, formulas or notes and I’ll learn them with you'}${others.length ? `\n\nother courses: ${others.join(', ')}` : ''}`,
+    mood: 'proud',
+    suggestions: ['Quiz me', 'Explain a concept', 'My courses'],
+  };
+}
+
+const SAVED = /\bwhat(?:’s|'s| is| do i have| have i)? ?(?:saved|stored)\b|\bwhat do (?:i|you) have\b|\bwhat(?:’s|'s| is) (?:in|on) (?:my|this) (?:course|notes)\b|\b(?:list|show)(?: me)? (?:my|all)\b|^my (?:courses?|subjects?|cards?|flashcards?|formulas?|notes?|problems?)\b|\bwhat (?:courses?|formulas?|cards?|notes?|problems?) (?:do i|have i|are)\b/;
+
+function smallTalk(ctx, lowRaw, raw) {
+  const low = stripFillers(lowRaw);
+  const words = low.split(/\s+/).filter(Boolean).length;
+  const short = words <= 6;
+
+  if (!low) {
+    // the whole message was a filler ("not yet", "ok", "lol")
+    if (/^(not yet|not now|no|nope|nah)/.test(lowRaw)) return { text: say(['no rush~ ( ˘ᵕ˘ ) I’ll be right here when you’re ready ♡', 'okie, take your time~ rawr', 'no worries! want me to just keep you company? ♡'], 'notyet'), mood: 'comfort', suggestions: ['What’s saved?', 'Explain a concept'] };
     return { text: say(['hehe~ ( ˙꒳˙ ) what next?', 'rawr~ ready when you are ✧', 'yay~ want a quick quiz?'], 'ack'), suggestions: ['Quiz me', 'Explain a concept'] };
-  if (/\b(love you|ily|you('| a)?re (cute|the best|smart))\b/.test(low)) return { text: say(['(〃▽〃) stop it, my fins are blushing~ ♡', 'awww ♡ you’re the best study partner a shark could ask for'], 'love'), mood: 'cheer' };
-  if (/\b(tired|sleepy|exhausted|stressed|anxious|overwhelm|burn(ed|t)? out|sad|can.?t focus|give up)\b/.test(low))
+  }
+  if (/^(hi+|hello+|hey+|heya|hiya|yo|sup|wassup|kumusta|musta|good (morning|afternoon|evening|day)|morning|evening|halo|hai)\b/.test(low) && short)
+    return { text: `${say(GREETINGS, 'greet')}\nI can:\n${contextOffers(ctx)}\n\nor just ask me anything ♡`, mood: 'cheer', suggestions: ['Quiz me', 'Explain a concept', 'Next class'] };
+
+  // identity / capabilities (anywhere in the message)
+  if (/\bwho(?:’s|'s| is)? (?:are|r) (?:you|u)\b|\bwho are (?:you|u)\b|\bwhat are (?:you|u)\b|\bwhat(?:’s|'s| is) your name\b|\byour name\b|\bwho(?:’s|'s| is) blahaj\b|\bwho(?:’s|'s| is) blåhaj\b|\bare (?:you|u) (?:an? )?(?:ai|bot|robot|real|human|chatgpt)\b|\bintroduce yourself\b|\bsino ka\b/.test(low)) {
+    const aiNote = /\b(ai|bot|robot|real|human|chatgpt)\b/.test(low) ? '\n\nI’m an AI study buddy in a plush shark costume ( ˙꒳˙ ) not a human, but very real about wanting you to pass ♡' : '';
+    return { text: `${say(IDENTITY, 'who')}${aiNote}\n\n${capabilities()}`, mood: 'cheer', suggestions: ['What’s saved?', 'Quiz me', 'Explain a concept'] };
+  }
+  if (/\bwhat can (?:you|u) do\b|\bhow (?:do|can) (?:you|u) help\b|\bwhat do (?:you|u) do\b|^(help|commands|menu)\b|\bhow does this (?:work|app work)\b/.test(low))
+    return { text: capabilities(), suggestions: ['What’s saved?', 'Quiz me', 'Step-by-step hint'] };
+
+  if (SAVED.test(low) || /^(?:what(?:’s|'s) saved|my courses)\??$/.test(low)) return savedReply(ctx, low);
+
+  if (/\bhow (?:are|r) (?:you|u)\b|\bhow(?:’s|'s| is) it going\b|^hru\b|\bkamusta ka\b|\bhow(?:’s|'s| is) your day\b|\bwhat(?:’s|'s| are) (?:you )?(?:up|doing)\b|\bwyd\b/.test(low))
+    return { text: say(['swimming happily~ ( ˙꒳˙ ) just finished reorganizing my formula collection. how about you?', 'great! my glasses are clean and my fins are ready ✧ how’s studying going?', 'fin-tastic, thanks for asking ♡ what’s on your mind?', 'just reading about Kirchhoff’s laws for fun, as one does ( •̀ᴗ•́ )و you?'], 'hru'), mood: 'cheer' };
+  if (/^(thanks|thank you|ty|tysm|thx|salamat)\b|\bthank (?:you|u)\b/.test(low)) return { text: say(['anytime~ ♡', 'hehe you’re welcome~ rawr', 'happy to help, {n}! ( ˙꒳˙ )', 'that’s what nerd sharks are for ✧'], 'thanks'), mood: 'cheer' };
+  if (/^(bye|goodbye|see (you|ya)|good ?night|gn|later|ttyl|brb)\b/.test(low)) return { text: say(['bye bye {n}~ rest those brain cells ♡', 'see you soon! I’ll guard your flashcards ( ˙꒳˙ )', 'good night~ sleep is when memories stick ✧'], 'bye'), mood: 'comfort' };
+  if (/^(yes|yeah|yep|yup|sure|ok let'?s go|let'?s go|go|ready|game)\b/.test(low) && short) return startQuiz(ctx, false);
+  if (/^(cool|nice|great|yay|wow|ooh|awesome|amazing|neat)\b/.test(low) && short)
+    return { text: say(['hehe~ ( ˙꒳˙ ) what next?', 'rawr~ ready when you are ✧', 'yay~ want a quick quiz?'], 'ack'), suggestions: ['Quiz me', 'Explain a concept'] };
+  if (/\b(love (?:you|u)|ily|(?:you|u)(?:’re|'re| are| r) (?:so )?(?:cute|the best|smart|adorable|amazing))\b/.test(low)) return { text: say(['(〃▽〃) stop it, my fins are blushing~ ♡', 'awww ♡ you’re the best study partner a shark could ask for'], 'love'), mood: 'cheer' };
+  if (/\b(bored|boring)\b/.test(low)) return { text: 'bored? let’s make it a game~ ( •̀ᴗ•́ )و a quick quiz round, or a snack-earning match in the Games tab!', suggestions: ['Quiz me', 'Quiz me on formulas'] };
+  if (/\b(tired|sleepy|exhausted|stressed|anxious|overwhelm\w*|burn(ed|t)? out|sad|can.?t focus|give up)\b/.test(low))
     return {
       text: `aww ${name()}~ (｡•́︿•̀｡) you’re doing more than you think.\ntry this: water, 5 slow breaths, then ONE tiny task (like 3 flashcards).\nor start a 25-min focus timer and I’ll keep you company ♡`,
       mood: 'comfort',
     };
+  if (/\b(joke|funny)\b/.test(low))
+    return { text: say(['why did the capacitor break up with the resistor? it needed space to store its feelings~ ( ˙꒳˙ )', 'what’s a shark’s favorite unit? the **ohm**… because home is where the current is ✧', 'I tried to study thermodynamics but I lost all my energy… hehe rawr~'], 'joke'), mood: 'cheer' };
   return null;
 }
 
@@ -336,7 +438,7 @@ export const INTENTS = {
   progress: (low) => /\bprogress\b|how am i doing|\bmy stats\b/.test(low),
 };
 
-const COMMAND = /^(help|stop|cancel|explain a concept|step[- ]by[- ]step hint|next class|my progress)\b/;
+const COMMAND = /^(help|stop|cancel|explain a concept|step[- ]by[- ]step hint|next class|my progress|what(’|')s saved|my courses)\b/;
 /** Chip labels and commands: these never count as a quiz answer. */
 export function isCommand(low) {
   return COMMAND.test(low) || INTENTS.quiz(low) || INTENTS.schedule(low) || INTENTS.progress(low);
@@ -401,11 +503,18 @@ export function localReply(message, ctx, state = {}, opts = {}) {
     };
   }
 
-  // nothing matched: still be useful
-  const ideas = inCourse(ctx, ctx.flashcards).slice(0, 3).map((c) => `Explain ${c.front}`);
+  // nothing matched: still be useful, never a dead end
+  const ideas = inCourse(ctx, ctx.flashcards).filter((c) => !c.mastered).slice(0, 2).map((c) => `Explain ${c.front}`);
+  const topic = m.replace(/[?!.~]+$/, '').slice(0, 60);
+  const question = /\?$|^(what|why|how|when|where|which|who|can|could|is|are|does|do|explain|define)\b/.test(low);
   return {
-    text: `hmm, “${m.slice(0, 60)}” isn’t in your notes, cards or formulas yet (｡•́︿•̀｡)\n${opts.offlineNote ?? 'I’m running on my offline brain right now, so I can only explain what you’ve saved.'}\n\nmeanwhile: add it as a card, or try one of these ♡`,
-    mood: 'comfort',
-    suggestions: ideas.length ? ideas : ['Explain a concept', 'Quiz me'],
+    text: question
+      ? `ooh, “${topic}” is a good question~ ( ˙꒳˙ ) it’s not in your saved notes though, and ${opts.offlineNote ?? 'my big AI brain is snoozing right now'}.
+
+here’s what I *can* do: explain anything you’ve saved, quiz you, or coach you through a problem. if it matters for class, save it as a card and I’ll remember it forever ♡`
+      : `hmm, I didn’t quite catch that~ (｡•́︿•̀｡) ${opts.offlineNote ?? 'my big AI brain is snoozing right now'}, so I understand saved stuff, quizzes and study chat best.
+try “what’s saved?”, “explain …” or one of these ♡`,
+    mood: 'curious',
+    suggestions: ['What’s saved?', ...(ideas.length ? ideas : ['Explain a concept', 'Quiz me'])].slice(0, 3),
   };
 }

@@ -12,15 +12,22 @@
 // Auth: only signed-in Blåhaj Study users can call it. The Supabase token is
 // checked against Supabase Auth on every request.
 //
-// AI provider: Vercel AI Gateway (OpenAI-compatible). On Vercel it signs in
-// automatically with the project's OIDC token, so no API key is needed.
-// Optional environment variables:
-//   AI_GATEWAY_API_KEY  use a specific AI Gateway key instead of OIDC
-//   BLAHAJ_MODEL        model id (default anthropic/claude-haiku-5.5)
-//   LLM_BASE_URL + LLM_API_KEY   any other OpenAI-compatible provider instead
+// AI provider: the first one configured in Vercel → Settings → Environment Variables
+// (server-side only, never VITE_-prefixed, so keys never reach the browser):
+//   GEMINI_API_KEY       Google AI Studio key (free tier, no card)   → Gemini
+//   GROQ_API_KEY         Groq key (free tier)                         → Llama / GPT-OSS on Groq
+//   LLM_BASE_URL + LLM_API_KEY   any other OpenAI-compatible provider
+//   AI_GATEWAY_API_KEY   Vercel AI Gateway key
+//   (none of the above)  Vercel AI Gateway via the project's OIDC token
+//                        (needs a card on file in Vercel to unlock free credits)
+// Optional: BLAHAJ_MODEL to pick a specific model on the chosen provider.
 
-const GATEWAY_URL = 'https://ai-gateway.vercel.sh/v1';
-const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5';
+const PROVIDERS = {
+  gemini: { base: 'https://generativelanguage.googleapis.com/v1beta/openai', models: ['gemini-flash-latest', 'gemini-2.5-flash'], extra: { reasoning_effort: 'low' } },
+  groq: { base: 'https://api.groq.com/openai/v1', models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'] },
+  gateway: { base: 'https://ai-gateway.vercel.sh/v1', models: ['anthropic/claude-haiku-5.5', 'anthropic/claude-haiku-4.5'] },
+  custom: { base: '', models: ['gpt-4o-mini'] },
+};
 const MAX_MESSAGE = 1200;
 const MAX_HISTORY = 12;
 const MAX_CONTEXT_CHARS = 14000;
@@ -61,12 +68,25 @@ const json = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 function aiCredentials(request) {
-  if (process.env.LLM_BASE_URL && process.env.LLM_API_KEY) {
-    return { base: process.env.LLM_BASE_URL.replace(/\/$/, ''), key: process.env.LLM_API_KEY };
+  const env = process.env;
+  let pick = null;
+  if (env.LLM_BASE_URL && env.LLM_API_KEY) pick = { ...PROVIDERS.custom, name: 'custom', base: env.LLM_BASE_URL.replace(/\/$/, ''), key: env.LLM_API_KEY };
+  else if (env.GEMINI_API_KEY) pick = { ...PROVIDERS.gemini, name: 'gemini', key: env.GEMINI_API_KEY };
+  else if (env.GROQ_API_KEY) pick = { ...PROVIDERS.groq, name: 'groq', key: env.GROQ_API_KEY };
+  else {
+    const key = env.AI_GATEWAY_API_KEY || request.headers.get('x-vercel-oidc-token') || env.VERCEL_OIDC_TOKEN;
+    if (key) pick = { ...PROVIDERS.gateway, name: 'gateway', key };
   }
-  const key = process.env.AI_GATEWAY_API_KEY || request.headers.get('x-vercel-oidc-token') || process.env.VERCEL_OIDC_TOKEN;
-  return key ? { base: GATEWAY_URL, key } : null;
+  if (!pick) return null;
+  if (env.BLAHAJ_MODEL) pick.models = [env.BLAHAJ_MODEL, ...pick.models.filter((m) => m !== env.BLAHAJ_MODEL)];
+  return pick;
 }
+
+// When the provider refuses us (bad key, no billing, quota gone), remember it for a while so
+// GET /api/chat reports ai:false and the app switches to the offline brain without waiting.
+let refusedUntil = 0;
+const REFUSAL_PAUSE_MS = 5 * 60_000;
+const providerRefused = () => Date.now() < refusedUntil;
 
 async function verifyUser(request) {
   const auth = request.headers.get('authorization') || '';
@@ -157,12 +177,31 @@ function sseToText(body) {
 
 // ---------- handlers ----------
 export async function GET(request) {
-  return json({ ai: Boolean(aiCredentials(request)) && Boolean(SUPABASE_URL && SUPABASE_KEY) });
+  const creds = aiCredentials(request);
+  return json({ ai: Boolean(creds) && Boolean(SUPABASE_URL && SUPABASE_KEY) && !providerRefused(), provider: creds?.name ?? null });
+}
+
+async function callProvider(creds, messages) {
+  let last = null;
+  for (const model of creds.models) {
+    const res = await fetch(`${creds.base}/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages, max_tokens: 900, temperature: 0.7, stream: true, ...(creds.extra ?? {}) }),
+    }).catch((e) => ({ ok: false, status: 502, text: async () => String(e) }));
+    if (res.ok && res.body) return { res };
+    const detail = clip(await res.text?.().catch(() => ''), 500);
+    console.error(`[blahaj chat] ${creds.name}/${model} error`, res.status, detail);
+    last = { status: res.status, detail };
+    // unknown / retired model → try the next one; anything else won't be fixed by switching models
+    if (!(res.status === 404 || (res.status === 400 && /model/i.test(detail)))) break;
+  }
+  return { error: last };
 }
 
 export async function POST(request) {
   const creds = aiCredentials(request);
-  if (!creds) return json({ error: 'not_configured' }, 503);
+  if (!creds || providerRefused()) return json({ error: 'not_configured' }, 503);
 
   const user = await verifyUser(request);
   if (!user) return json({ error: 'unauthorized' }, 401);
@@ -177,25 +216,18 @@ export async function POST(request) {
   const message = clip(body?.message, MAX_MESSAGE).trim();
   if (!message) return json({ error: 'empty' }, 400);
 
-  const upstream = await fetch(`${creds.base}/chat/completions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${creds.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: process.env.BLAHAJ_MODEL || DEFAULT_MODEL,
-      messages: buildMessages({ message, history: body.history, context: body.context, nickname: body.nickname }),
-      max_tokens: 900,
-      temperature: 0.7,
-      stream: true,
-    }),
-  }).catch((e) => ({ ok: false, status: 502, text: async () => String(e) }));
-
-  if (!upstream.ok || !upstream.body) {
-    const detail = await upstream.text?.().catch(() => '');
-    console.error('[blahaj chat] provider error', upstream.status, clip(detail, 500));
-    return json({ error: 'provider_error', status: upstream.status }, 502);
+  const messages = buildMessages({ message, history: body.history, context: body.context, nickname: body.nickname });
+  const { res, error } = await callProvider(creds, messages);
+  if (!res) {
+    // 401/403: bad key or billing not set up; 429 from the provider: free quota used up
+    if ([401, 402, 403].includes(error?.status) || (error?.status === 429 && /quota|exhaust|billing/i.test(error.detail))) {
+      refusedUntil = Date.now() + REFUSAL_PAUSE_MS;
+      return json({ error: 'not_configured', provider: creds.name }, 503);
+    }
+    return json({ error: 'provider_error', status: error?.status }, 502);
   }
 
-  return new Response(sseToText(upstream.body), {
-    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-blahaj-brain': 'ai' },
+  return new Response(sseToText(res.body), {
+    headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-blahaj-brain': creds.name },
   });
 }

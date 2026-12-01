@@ -85,15 +85,16 @@ function Inline({ parts }) {
     p.value.split('**').forEach((chunk, j) => {
       if (j > 0) bold = !bold;
       if (!chunk) return;
-      const bits = chunk.split(/(`[^`]+`)/g).map((b, k) =>
-        b.startsWith('`') && b.endsWith('`') && b.length > 2 ? (
-          <code key={k} className="rounded bg-haj-mist px-1 font-mono text-[0.88em] text-haj-deep">
-            {b.slice(1, -1)}
-          </code>
-        ) : (
-          b
-        ),
-      );
+      const bits = chunk.split(/(`[^`]+`|\*[^*\s][^*]*?\*)/g).map((b, k) => {
+        if (b.length > 2 && b.startsWith('`') && b.endsWith('`'))
+          return (
+            <code key={k} className="rounded bg-haj-mist px-1 font-mono text-[0.88em] text-haj-deep">
+              {b.slice(1, -1)}
+            </code>
+          );
+        if (b.length > 2 && b.startsWith('*') && b.endsWith('*')) return <em key={k}>{b.slice(1, -1)}</em>;
+        return b;
+      });
       out.push(
         bold ? (
           <b key={`t${i}-${j}`} className="font-extrabold text-haj-deep">

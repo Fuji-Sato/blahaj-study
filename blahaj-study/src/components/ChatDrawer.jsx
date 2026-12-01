@@ -20,6 +20,7 @@ const CHIPS = [
   },
   { label: 'My progress' },
   { label: 'Next class' },
+  { label: 'What’s saved?' },
 ];
 
 const THINKING_LINES = ['flipping through your notes…', 'adjusting my glasses…', 'checking the formula vault…', 'sharpening my pencil…', 'doing shark math…'];
@@ -51,20 +52,23 @@ export default function ChatDrawer({ open, onClose, context, nickname, onPet }) 
 
   // smart-mode status
   useEffect(() => chatService.subscribe(() => setMode(chatService.mode)), []);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return undefined;
+    // re-check smart mode each time the chat opens (not on every parent re-render)
     chatService.probe().then(() => setMode(chatService.mode));
     const t = setTimeout(() => {
       // don't pop the keyboard up on phones; do focus on desktop
       if (window.matchMedia('(min-width: 640px)').matches) inputRef.current?.focus();
     }, 250);
-    const onKey = (e) => e.key === 'Escape' && onClose();
+    const onKey = (e) => e.key === 'Escape' && onCloseRef.current();
     window.addEventListener('keydown', onKey);
     return () => {
       clearTimeout(t);
       window.removeEventListener('keydown', onKey);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   // rotate the "thinking" caption
   useEffect(() => {

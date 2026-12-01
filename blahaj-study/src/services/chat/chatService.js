@@ -35,6 +35,7 @@ export function createChatService({ endpoint = ENDPOINT } = {}) {
   // 'unknown' → probe once; 'ai' → smart mode; 'local' → offline brain
   let status = endpoint ? 'unknown' : 'local';
   let reason = endpoint ? '' : 'not_configured';
+  let failures = 0;
   const listeners = new Set();
   const setStatus = (s, why = '') => {
     if (status === s && reason === why) return;
@@ -61,10 +62,10 @@ export function createChatService({ endpoint = ENDPOINT } = {}) {
   }
 
   function offlineNote() {
-    if (reason === 'signed_out') return 'I’m on my offline brain (smart mode needs you signed in), so I can only explain what you’ve saved.';
-    if (reason === 'rate_limited') return 'my big brain needs a tiny breather, so for a minute I can only explain what you’ve saved.';
-    if (reason === 'offline') return 'looks like we’re offline, so I can only explain what you’ve saved.';
-    return 'I’m running on my offline brain right now, so I can only explain what you’ve saved.';
+    if (reason === 'signed_out') return 'smart mode needs you signed in';
+    if (reason === 'rate_limited') return 'my big brain needs a tiny breather';
+    if (reason === 'offline') return 'we seem to be offline';
+    return 'my big AI brain is snoozing right now';
   }
 
   async function askAi({ message, prompt, history, context, onDelta }) {
@@ -93,12 +94,13 @@ export function createChatService({ endpoint = ENDPOINT } = {}) {
     }
     if (!res.ok || !res.body) {
       if (res.status === 429) setStatus('ai', 'rate_limited');
-      else if (res.status === 503) setStatus('local', 'not_configured');
+      else if (res.status === 503) setStatus('local', 'not_configured'); // no AI key / provider refused
       else if (res.status === 401) setStatus('local', 'signed_out');
-      // 5xx provider hiccups: stay in smart mode, answer locally this once
+      else if (++failures >= 2) setStatus('local', 'unavailable'); // keep replies snappy after repeated hiccups
       return null;
     }
     setStatus('ai');
+    failures = 0;
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder();

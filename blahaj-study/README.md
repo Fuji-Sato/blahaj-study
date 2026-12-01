@@ -19,9 +19,11 @@ Optional env (`.env`, Vercel → Project → Environment Variables):
 | Variable | What it does |
 |---|---|
 | `VITE_BLAHAJ_CHAT_ENDPOINT` | Override the chat brain URL. Default: `/api/chat` (the Vercel function in `api/chat.js`) in production builds. |
-| `AI_GATEWAY_API_KEY` | *(server, optional)* Vercel AI Gateway key for `/api/chat`. Not needed on Vercel: the function signs in with the project's OIDC token. |
-| `BLAHAJ_MODEL` | *(server, optional)* AI Gateway model id. Default `anthropic/claude-haiku-5.5`. |
-| `LLM_BASE_URL`, `LLM_API_KEY` | *(server, optional)* use any other OpenAI-compatible provider instead of AI Gateway. |
+| `GEMINI_API_KEY` | *(server)* Google AI Studio key: free tier, no card. First choice for `/api/chat`. |
+| `GROQ_API_KEY` | *(server)* Groq key (free tier). Used if there's no Gemini key. |
+| `LLM_BASE_URL`, `LLM_API_KEY` | *(server)* any other OpenAI-compatible provider (takes priority when both are set). |
+| `AI_GATEWAY_API_KEY` | *(server)* Vercel AI Gateway key. With no key at all, the function tries AI Gateway via the project's OIDC token (Vercel requires a card on file for that). |
+| `BLAHAJ_MODEL` | *(server, optional)* model id on the chosen provider (defaults: `gemini-flash-latest`, `llama-3.3-70b-versatile`, `anthropic/claude-haiku-5.5`). |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | For the next step (Supabase adapter). |
 
 ## Project structure
@@ -90,11 +92,14 @@ A small Vite plugin keeps only KaTeX's woff2 fonts (modern browsers), keeping th
   - **Smart mode** (signed in, deployed on Vercel): `chatService` sends the conversation plus a compact study
     snapshot (`services/chat/context.js`: active course cards/formulas/problems/notes, related items from other
     courses, schedule, progress; ≈12 KB max) to `POST /api/chat`. The function checks the Supabase session,
-    rate-limits (12/min, 300/day per user), adds the Nerd Shark persona server-side, calls Vercel AI Gateway and
-    streams the text back. No AI key ever reaches the browser.
+    rate-limits (12/min, 300/day per user), adds the Nerd Shark persona server-side, calls the configured
+    provider (Gemini / Groq / any OpenAI-compatible / AI Gateway) and streams the text back. If the provider
+    refuses (bad key, no billing, quota), `GET /api/chat` reports `ai:false` for 5 min and the app quietly uses
+    the offline brain. No AI key ever reaches the browser.
   - **Always local** (instant + exact): quizzes, step-by-step hints in progress, *My progress*, *Next class* and
     calculations (`2*pi*60`, `sqrt(3)*230`).
-  - **Offline brain** (signed out, offline, or AI unavailable): small talk, explain-a-concept, step-by-step hints
+  - **Offline brain** (signed out, offline, or AI unavailable): small talk (fillers like “not yet,” are
+    ignored), identity / “what can you do?”, “what’s saved?” tours of courses and material, explain-a-concept, step-by-step hints
     for saved problems, search across your notes/cards/formulas/problems, quizzes with fuzzy grading.
 
 ### Roaming, wagging, bubbles & pointing (`RoamingBlahaj.jsx`)
