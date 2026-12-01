@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply min-h-full;
+  }
+  body {
+    @apply bg-haj-ice font-sans text-haj-ink antialiased;
+  }
+  ::selection {
+    background: #f4a29e66;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl border border-haj-line bg-white shadow-soft;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-sm font-bold transition
+      duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50
+      focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-haj-coral/40;
+  }
+  .btn-primary {
+    @apply btn bg-haj text-white shadow-soft hover:bg-haj-deep;
+  }
+  .btn-soft {
+    @apply btn border border-haj-line bg-white text-haj-deep hover:border-haj hover:bg-haj-mist;
+  }
+  .btn-coral {
+    @apply btn bg-haj-coral text-white shadow-soft hover:bg-haj-coral-deep;
+  }
+  .icon-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-xl text-haj-muted transition
+      hover:bg-haj-mist hover:text-haj-deep active:scale-95
+      focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-haj-coral/40;
+  }
+  .input {
+    @apply w-full rounded-2xl border border-haj-line bg-white px-3.5 py-2.5 text-sm text-haj-ink
+      placeholder:text-haj-muted/70 transition focus:border-haj focus:outline-none focus:ring-4 focus:ring-haj/15;
+  }
+  .label {
+    @apply mb-1.5 block text-xs font-extrabold uppercase tracking-wider text-haj-muted;
+  }
+}
+
+@layer utilities {
+  /* 3D flip-card helpers */
+  .perspective {
+    perspective: 1400px;
+  }
+  .preserve-3d {
+    transform-style: preserve-3d;
+  }
+  .backface-hidden {
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+  }
+  .rotate-y-180 {
+    transform: rotateY(180deg);
+  }
+  /* lets SVG <g> elements animate around their own centre */
+  .origin-fill {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #dce6ef transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
