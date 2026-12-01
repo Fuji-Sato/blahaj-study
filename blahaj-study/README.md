@@ -18,7 +18,10 @@ Optional env (`.env`, Vercel → Project → Environment Variables):
 
 | Variable | What it does |
 |---|---|
-| `VITE_BLAHAJ_CHAT_ENDPOINT` | URL of a server endpoint (e.g. Supabase Edge Function) that calls an LLM. If unset, chat uses the built-in brain. |
+| `VITE_BLAHAJ_CHAT_ENDPOINT` | Override the chat brain URL. Default: `/api/chat` (the Vercel function in `api/chat.js`) in production builds. |
+| `AI_GATEWAY_API_KEY` | *(server, optional)* Vercel AI Gateway key for `/api/chat`. Not needed on Vercel: the function signs in with the project's OIDC token. |
+| `BLAHAJ_MODEL` | *(server, optional)* AI Gateway model id. Default `anthropic/claude-haiku-5.5`. |
+| `LLM_BASE_URL`, `LLM_API_KEY` | *(server, optional)* use any other OpenAI-compatible provider instead of AI Gateway. |
 | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | For the next step (Supabase adapter). |
 
 ## Project structure
@@ -34,7 +37,8 @@ src/
 ├── services/
 │   ├── studyService.js           # ← the one line to swap localStorage → Supabase (full interface documented)
 │   ├── storage/localStorageAdapter.js · supabaseAdapter.example.js
-│   └── chat/chatService.js · localBrain.js
+│   └── chat/chatService.js · localBrain.js · context.js · mathEval.js
+api/chat.js                       # Vercel function: smart-mode chat (auth-checked, streams the reply)
 ├── data/programs.js              # programs → starter courses (cards, formulas, worked problems; all LaTeX validated)
 ├── data/wardrobe.js              # wardrobe items + unlock costs
 ├── utils/voice.js                # Blåhaj's line pools + no-repeat buffer + {name}
@@ -81,10 +85,17 @@ A small Vite plugin keeps only KaTeX's woff2 fonts (modern browsers), keeping th
 - `utils/voice.js` has 40+ context pools (greetings by time of day, cards, notes, formulas, problems, games,
   schedule, petting, …). A history buffer means he **never repeats any of his last 5 lines**.
 - The nickname is set in onboarding or Profile & settings (saved in the profile) and fills `{name}` in his lines.
-- **Chat with Blåhaj:** the built-in brain searches your cards / formulas / notes / problems, shows formulas
-  with their variables, walks through saved solutions, quizzes you (graded with fuzzy matching), and answers
-  "next class?" and "my progress". Set `VITE_BLAHAJ_CHAT_ENDPOINT` to use an LLM. The client sends
-  `{ persona, message, history, context }` and expects `{ text }`. Keep API keys server-side.
+- **Chat with Blåhaj (Nerd Shark):** Blåhaj wears study glasses in chat, thinks (bobbing + pencil) while
+  answering and cheers on good answers. Replies render Markdown + LaTeX (`$…$`, `$$…$$`, also `\(…\)`/`\[…\]`).
+  - **Smart mode** (signed in, deployed on Vercel): `chatService` sends the conversation plus a compact study
+    snapshot (`services/chat/context.js`: active course cards/formulas/problems/notes, related items from other
+    courses, schedule, progress; ≈12 KB max) to `POST /api/chat`. The function checks the Supabase session,
+    rate-limits (12/min, 300/day per user), adds the Nerd Shark persona server-side, calls Vercel AI Gateway and
+    streams the text back. No AI key ever reaches the browser.
+  - **Always local** (instant + exact): quizzes, step-by-step hints in progress, *My progress*, *Next class* and
+    calculations (`2*pi*60`, `sqrt(3)*230`).
+  - **Offline brain** (signed out, offline, or AI unavailable): small talk, explain-a-concept, step-by-step hints
+    for saved problems, search across your notes/cards/formulas/problems, quizzes with fuzzy grading.
 
 ### Roaming, wagging, bubbles & pointing (`RoamingBlahaj.jsx`)
 - **Spots:** side **peeks** (40% of him visible, head first, from the screen edge or from behind the

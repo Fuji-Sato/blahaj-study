@@ -1,6 +1,6 @@
 // Minimal service worker: makes the app installable, caches the app shell for offline
 // launches, and lets class-reminder notifications show from the installed app.
-const CACHE = 'blahaj-v1';
+const CACHE = 'blahaj-v2';
 const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -14,10 +14,12 @@ self.addEventListener('activate', (e) => {
 });
 
 // Network-first for navigations (fresh deploys win), cache fallback when offline.
-// Same-origin static assets: cache-first. Everything else (e.g. Supabase API) is untouched.
+// Same-origin static assets: cache-first. Everything else (Supabase, /api/*) is untouched.
 self.addEventListener('fetch', (e) => {
   const { request } = e;
-  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return; // live server routes (e.g. /api/chat) are never cached
   if (request.mode === 'navigate') {
     e.respondWith(fetch(request).catch(() => caches.match('/index.html')));
     return;

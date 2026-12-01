@@ -234,6 +234,16 @@ create trigger on_auth_user_created
   for each row execute function public.handle_new_user();
 
 -- only the trigger may run the seeding helpers
+-- Table privileges. Newer Supabase projects don't grant these automatically,
+-- so grant them explicitly. RLS still limits each user to their own rows.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.user_profiles, public.courses, public.study_items, public.schedule_classes
+  to authenticated;
+revoke all on
+  public.user_profiles, public.courses, public.study_items, public.schedule_classes
+  from anon;
+
 revoke all on function public.seed_starter_course(uuid, text) from public, anon, authenticated;
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 
